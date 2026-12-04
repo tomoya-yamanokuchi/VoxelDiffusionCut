@@ -1,0 +1,9 @@
+# config/eval/method/diffusion_1d/simple.yaml
+# @package eval
+
+defaults:
+  - base
+  - /eval/common/cases@cases  : simple_paper
+  - /eval/common/policy@policy: simple
+  - /eval/method/diffusion_1d/policy@policy
+  - _self_

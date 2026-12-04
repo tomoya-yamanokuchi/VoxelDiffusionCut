@@ -1,0 +1,12 @@
+# config/eval/method/vaeac/base.yaml
+# @package eval
+
+defaults:
+  - /eval/common/task@task: default
+  - _self_
+
+# Training run directory to evaluate (required; pass it on the command line):
+#   usecase.eval.train_run_dir=<logs>/train/vaeac/<run_name>
+train_run_dir: ???
+# Checkpoint step to load
+epoch: "100000"

@@ -1,0 +1,9 @@
+# config/eval/method/conditional_diffusion/complex.yaml
+# @package eval
+
+defaults:
+  - base
+  - /eval/common/cases@cases  : complex_paper
+  - /eval/common/policy@policy: complex
+  - /eval/method/conditional_diffusion/policy@policy
+  - _self_

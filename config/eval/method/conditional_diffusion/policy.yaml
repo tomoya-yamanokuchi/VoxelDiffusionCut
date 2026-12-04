@@ -1,0 +1,10 @@
+# config/eval/method/conditional_diffusion/policy.yaml
+# @package eval.policy
+
+infer_model: conditional_diffusion
+
+inference:
+  model: conditional_diffusion
+
+  guidance_scale    : 1.2
+  sampling_timesteps: 20

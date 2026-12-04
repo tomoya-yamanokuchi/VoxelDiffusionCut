@@ -1,0 +1,9 @@
+defaults:
+  - usecase: ???   # e.g. usecase=train/simple/conditional_diffusion
+  - _self_
+
+hydra:
+  run:
+    dir: ${oc.env:VDC_LOG_ROOT,./logs}/hydra/${now:%Y-%m-%d}/${now:%H-%M-%S}
+  job:
+    chdir: false

@@ -1,0 +1,9 @@
+# config/eval/method/vaeac/simple.yaml
+# @package eval
+
+defaults:
+  - base
+  - /eval/common/cases@cases  : simple_paper
+  - /eval/common/policy@policy: simple
+  - /eval/method/vaeac/policy@policy
+  - _self_

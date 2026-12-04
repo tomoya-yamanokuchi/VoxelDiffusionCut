@@ -1,0 +1,9 @@
+# config/eval/method/diffusion_1d/complex.yaml
+# @package eval
+
+defaults:
+  - base
+  - /eval/common/cases@cases  : complex_paper
+  - /eval/common/policy@policy: complex
+  - /eval/method/diffusion_1d/policy@policy
+  - _self_

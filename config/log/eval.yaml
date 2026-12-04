@@ -1,0 +1,7 @@
+logbase       : logs
+prefix        : eval
+layout        : dataset
+suffix        : null
+exp_name      : null
+allow_existing: false
+tag           : null   # optional suffix appended to the evaluation directory name

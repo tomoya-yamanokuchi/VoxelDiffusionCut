@@ -1,0 +1,255 @@
+# diffusion_1d_trainer.py
+
+import math
+from pathlib import Path
+from multiprocessing import cpu_count
+import torch
+from torch.optim import Adam
+from accelerate import Accelerator
+from ema_pytorch import EMA
+from tqdm.auto import tqdm
+from denoising_diffusion_pytorch.version import __version__
+from torchvision import transforms as T, utils
+from torch.utils.tensorboard import SummaryWriter
+# constants
+from denoising_diffusion_pytorch.models.helpers import num_to_groups,has_int_squareroot,exists,cycle
+
+from denoising_diffusion_pytorch.policy.diffusion_1d_policy_utils import (
+    get_slice_image_from_voxel_grid,
+    get_1d_samples_to_2d_images,
+)
+
+
+class Trainer1D(object):
+    def __init__(
+        self,
+        diffusion_model,
+        dataset,
+        *,
+        train_batch_size = 16,
+        gradient_accumulate_every = 1,
+        train_lr = 1e-4,
+        train_num_steps = 800000,
+        ema_update_every = 10,
+        ema_decay = 0.995,
+        adam_betas = (0.9, 0.99),
+        save_and_sample_every = 5000,
+        num_samples = 25,
+        results_folder = './results',
+        amp = False,
+        mixed_precision_type = 'fp16',
+        split_batches = True,
+        max_grad_norm = 1.
+    ):
+        super().__init__()
+
+        # accelerator
+
+        self.accelerator = Accelerator(
+            split_batches = split_batches,
+            mixed_precision = mixed_precision_type if amp else 'no'
+        )
+
+        # model
+
+        self.model = diffusion_model
+        self.channels = diffusion_model.channels
+
+        # sampling and training hyperparameters
+
+        assert has_int_squareroot(num_samples), 'number of samples must have an integer square root'
+        self.num_samples = num_samples
+        self.save_and_sample_every = save_and_sample_every
+
+        self.batch_size = train_batch_size
+        self.gradient_accumulate_every = gradient_accumulate_every
+        self.max_grad_norm = max_grad_norm
+
+        self.train_num_steps = train_num_steps
+
+        # dataset and dataloader
+
+        data_samples = len(dataset)
+        train_size   = int(len(dataset) * 0.9)
+        val_size     = data_samples - train_size
+        # shuffleしてから分割してくれる.
+        train_dataset, val_dataset = torch.utils.data.random_split(dataset, [train_size, val_size])
+        train_dl = cycle(torch.utils.data.DataLoader(
+            train_dataset, batch_size=train_batch_size, num_workers=8, shuffle=True, drop_last=True))
+        val_dl = cycle(torch.utils.data.DataLoader(
+            val_dataset, batch_size=1, num_workers=1, shuffle=True))
+        dl = self.accelerator.prepare(train_dl)
+        self.dl = cycle(dl)
+
+        # dl = DataLoader(dataset, batch_size = train_batch_size, shuffle = True, pin_memory = True, num_workers = cpu_count())
+        # dl = DataLoader(dataset, batch_size = train_batch_size, shuffle = True, pin_memory = True, num_workers = 8)
+        self.grid_2dim = dataset.grid_2dim
+        self.grid_3dim = dataset.grid_3dim
+
+
+
+        # dl = self.accelerator.prepare(dl)
+        # self.dl = cycle(dl)
+
+        # optimizer
+
+        self.opt = Adam(diffusion_model.parameters(), lr = train_lr, betas = adam_betas)
+
+        # for logging results in a folder periodically
+
+        if self.accelerator.is_main_process:
+            self.ema = EMA(diffusion_model, beta = ema_decay, update_every = ema_update_every)
+            self.ema.to(self.device)
+
+        self.results_folder = Path(results_folder)
+        self.results_folder.mkdir(exist_ok = True)
+
+        self.sw_dir = Path(results_folder+"/sw_dir/")
+        self.sw_dir.mkdir(exist_ok = True)
+
+        # step counter state
+
+        self.step = 0
+
+        # prepare model, dataloader, optimizer with accelerator
+
+        self.model, self.opt = self.accelerator.prepare(self.model, self.opt)
+
+    @property
+    def device(self):
+        return self.accelerator.device
+
+    def save(self, milestone):
+        if not self.accelerator.is_local_main_process:
+            return
+
+        data = {
+            'step': self.step,
+            'model': self.accelerator.get_state_dict(self.model),
+            'opt': self.opt.state_dict(),
+            'ema': self.ema.state_dict(),
+            'scaler': self.accelerator.scaler.state_dict() if exists(self.accelerator.scaler) else None,
+            'version': __version__
+        }
+
+        torch.save(data, str(self.results_folder / f'model-{milestone}.pt'))
+
+    def load(self, milestone):
+        accelerator = self.accelerator
+        device = accelerator.device
+
+        data = torch.load(str(self.results_folder / f'model-{milestone}.pt'), map_location=device, weights_only=True)
+
+        model = self.accelerator.unwrap_model(self.model)
+        model.load_state_dict(data['model'])
+
+        self.step = data['step']
+        self.opt.load_state_dict(data['opt'])
+        if self.accelerator.is_main_process:
+            self.ema.load_state_dict(data["ema"])
+
+        if 'version' in data:
+            print(f"loading from version {data['version']}")
+
+        if exists(self.accelerator.scaler) and exists(data['scaler']):
+            self.accelerator.scaler.load_state_dict(data['scaler'])
+
+    def train(self):
+        accelerator = self.accelerator
+        device = accelerator.device
+
+        with tqdm(initial = self.step, total = self.train_num_steps, disable = not accelerator.is_main_process) as pbar:
+
+            # if self.step==0:
+            self.writer = SummaryWriter(log_dir=self.sw_dir)
+
+            while self.step < self.train_num_steps:
+                self.model.train()
+
+                total_loss = 0.
+
+                for _ in range(self.gradient_accumulate_every):
+                    data = next(self.dl).to(device)
+
+                    with self.accelerator.autocast():
+                        loss = self.model(data)
+                        loss = loss / self.gradient_accumulate_every
+                        total_loss += loss.item()
+
+                    self.accelerator.backward(loss)
+
+                pbar.set_description(f'loss: {total_loss:.4f}')
+                self.writer.add_scalar("Train_loss",total_loss,self.step)
+
+                accelerator.wait_for_everyone()
+                accelerator.clip_grad_norm_(self.model.parameters(), self.max_grad_norm)
+
+                self.opt.step()
+                self.opt.zero_grad()
+
+                accelerator.wait_for_everyone()
+
+                self.step += 1
+                if accelerator.is_main_process:
+                    self.ema.update()
+
+                    if self.step != 0 and self.step % self.save_and_sample_every == 0:
+                    # if self.step != 0 and self.step % 100 == 0:
+                    # if self.step != 0:
+                        self.ema.ema_model.eval()
+
+                        with torch.no_grad():
+                            milestone = self.step
+                            batches = num_to_groups(self.num_samples, self.batch_size)
+                            all_samples_list = list(map(lambda n: self.ema.ema_model.sample(batch_size=n), batches))
+
+                        all_samples = torch.cat(all_samples_list, dim = 0)
+
+                        # import ipdb;ipdb.set_trace()
+
+                        all_samples_tp = torch.permute(all_samples,(0,2,1))
+                        # all_samples_tp_index = all_samples_tp[:,:,:3]
+
+                        all_samples_batch = torch.zeros(self.num_samples,3,self.grid_2dim,self.grid_2dim).to(device)
+
+                        # data = next(self.dl).to(device)
+                        # all_samples_tp =  torch.permute(data[:self.num_samples,:],(0,2,1))
+
+                        for i in range(all_samples_batch.shape[0]):
+                            # import ipdb;ipdb.set_trace()
+                            all_samples_tp_index  = torch.round(all_samples_tp[:,:,:3]*(self.grid_3dim-1.0)).int()[i]
+                            all_samples_tp_values = all_samples_tp[:,:,3:][i]
+                            aa= torch.zeros(self.grid_3dim,self.grid_3dim,self.grid_3dim,3).to(device)
+
+
+                            aa[all_samples_tp_index[:,0],all_samples_tp_index[:,1],all_samples_tp_index[:,2]]=all_samples_tp_values
+
+                            # import ipdb;ipdb.set_trace()
+                            # dd = aa.reshape(64,64,-1)
+                            dd = get_slice_image_from_voxel_grid(aa)
+                            # import ipdb;ipdb.set_trace()
+
+                            pp = dd[None,:,:,:]
+                            samples = torch.permute(pp,(0,3,1,2))
+                            all_samples_batch[i]=samples
+
+                        utils.save_image(all_samples_batch, str(self.results_folder / f'sample-{milestone}.png'), nrow = int(math.sqrt(self.num_samples)))
+                        self.writer.add_images('my_image_batch', all_samples_batch, milestone,  dataformats='NCHW')
+                        # torch.save(samples, str(self.results_folder / f'sample-{milestone}.png'))
+                        self.save(milestone)
+
+                pbar.update(1)
+
+        accelerator.print('training complete')
+
+
+    def get_slice_image(self, image=None):
+        return get_slice_image_from_voxel_grid(image)
+
+
+    def get_1d_to_2d_images(self, all_samples):
+        return get_1d_samples_to_2d_images(
+            all_samples=all_samples,
+            grid_3dim=self.grid_3dim,
+            grid_2dim=self.grid_2dim,
+        )

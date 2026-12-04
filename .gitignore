@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+*.egg-info/
+outputs/
+logs/
+data/
+sw_dir/
+results/
+*.pkl
+.venv/

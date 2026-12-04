@@ -1,0 +1,5 @@
+# config/path/local.yaml  (= cfg.usecase.path.*)
+# Root directory of the dataset (see README "Dataset").
+dataset_root: ${oc.env:VDC_DATASET_ROOT,./data/nedo_product_dataset}
+# Root directory where training / evaluation results are written.
+logs        : ${oc.env:VDC_LOG_ROOT,./logs}

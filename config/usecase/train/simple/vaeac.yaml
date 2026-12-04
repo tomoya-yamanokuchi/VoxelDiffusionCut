@@ -1,0 +1,12 @@
+# config/usecase/train/simple/vaeac.yaml
+# @package usecase
+
+defaults:
+  - /inferencer/vaeac@inferencer: simple
+  - /dataset    : simple_2d
+  - /log        : train
+  - /path       : local
+  - _self_
+
+name  : train
+device: cuda:0

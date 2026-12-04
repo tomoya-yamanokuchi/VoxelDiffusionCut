@@ -1,0 +1,7 @@
+grid:
+  bounds     : [-0.3, 0.3, -0.3, 0.3, -0.3, 0.3]
+  side_length: 49
+
+pre_near_by_cells_cache:
+  enabled: true
+  path   : ${usecase.path.logs}/cache/pre_near_by_cells_49.pkl  # voxel-grid geometry cache (created on first run)

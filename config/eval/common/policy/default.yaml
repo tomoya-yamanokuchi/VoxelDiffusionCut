@@ -1,0 +1,19 @@
+# config/eval/common/policy/default.yaml
+
+control:
+  # epsilon_greedy_00 : Proposed (plan with the model's generated samples)
+  # random            : Random baseline (uniform choice among candidate cutting surfaces)
+  # oracle_obs        : Proposed-GT (M copies of the ground-truth internal structure)
+  # no_cond           : Proposed-Nocond (samples generated without observation conditioning)
+  mode: epsilon_greedy_00
+  random_seed: null
+  random_max_range_length: 3
+
+inference:
+  sample_image_num: 32   # M: number of generated samples per planning step
+
+decision:
+  mode : clip_ucb_raw
+  param:
+    ucb_lb: 0.5                # eta: cutting-risk threshold
+    safety_margin_voxels: 0    # r: spatial safety margin
