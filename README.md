@@ -4,6 +4,10 @@ Source code for the paper:
 
 > VoxelDiffusionCut: Non-destructive Internal-part Extraction via Iterative Cutting and Structure Estimation (Applied Intelligence)
 
+[[arXiv]](https://arxiv.org/abs/2603.00116) [[Dataset (simple-shaped models)]](https://zenodo.org/records/24546893) [[Video]](https://www.youtube.com/watch?v=V6jGjmSNEFI)
+
+![Framework of VoxelDiffusionCut](assets/framework.png)
+
 The code covers internal-structure estimation with a conditional diffusion model, combined with cutting-risk-based planning of cutting actions.
 
 This repository has the minimum code needed for two things, for the proposed method and for each baseline:
@@ -40,6 +44,8 @@ Notes:
 - `numpy<2` is required.
 
 ## 2. Data
+
+The dataset for the simple-shaped models is available on [Zenodo](https://zenodo.org/records/24546893).
 
 Set `VDC_DATASET_ROOT` to the dataset root. The default is `./data/nedo_product_dataset`.
 
